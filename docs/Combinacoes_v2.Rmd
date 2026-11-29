@@ -1,0 +1,651 @@
+---
+title: "Combinações de Selos"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+```
+
+```{r}
+library(dplyr)
+library(DT)
+library(htmltools)
+library(magick)
+library(jsonlite)
+```
+
+```{r, warning=FALSE}
+selos <- read.csv("https://docs.google.com/spreadsheets/d/e/2PACX-1vQnRtgftgnjk-BD7TmX1Ps5WxKPMpk-MSxOHpu3FcJYlC7EMR550JNn9E7Koy4PRHu2Fx_1YSiemQGZ/pub?gid=0&single=true&output=csv")
+
+selos$max_qtd <- 1
+selos$valor <- as.numeric(gsub(",", ".", selos$valor))
+```
+
+```{r}
+selos$valor[selos$porte=="1pnc"] = 2.65
+selos$valor[selos$porte=="1p"] = 3.85
+selos$valor[selos$porte=="1p(x2)"] = 7.7
+selos$valor[selos$porte=="2p"] = 5.40
+selos$valor[selos$porte=="3p"] = 7.45
+```
+
+## Portes de Carta
+
+-   Primeiro Porte (Carta ou Comercial) - R\$ `r selos$valor[selos$porte=="1p"][1]`
+-   Segundo Porte (Carta ou Comercial) - R\$ `r selos$valor[selos$porte=="2p"][1]`
+-   Terceiro Porte (Carta ou Comercial) - R\$ `r selos$valor[selos$porte=="3p"][1]`
+-   Primeiro Porte Não Comercial - R\$ `r selos$valor[selos$porte=="1pnc"][1]`
+
+Informações a partir do [link](https://www.selosefilatelia.com.br/PastaInformacoes/TarifasPostais2026.html).
+
+## Selos Disponíveis
+
+Selos considerados nas combinações:
+
+```{r, img_html}
+selos <- selos %>%
+  rowwise() %>%
+  mutate(
+    dims = list(image_info(image_read(imagem))),
+    lado_menor = min(dims$width, dims$height),
+    escala = 40 / lado_menor,
+    nova_largura = round(dims$width * escala),
+    nova_altura = round(dims$height * escala),
+    img_html = paste0("<img src='", imagem, "' width='", nova_largura, "' height='", nova_altura, "'/>")
+  ) %>%
+  select(-dims, -lado_menor, -escala) %>%
+  ungroup()
+
+selos$id <- seq_len(nrow(selos))
+
+selos_display <- selos %>% 
+  select(-max_qtd, -imagem, -nova_largura, -nova_altura, -id)
+
+datatable(selos_display,
+          options = list(pageLength = 5),
+          escape = -which(names(selos_display) == "img_html"),
+          rownames = FALSE)
+```
+
+## Montador Interativo de Tarifas
+
+Escolha o destino (Grupo), ajuste se necessário a tolerância de sobra e a quantidade máxima por selo, e use a busca ou clique nos selos para compor a tarifa em tempo real.
+
+```{r, results='asis'}
+selos_json <- toJSON(selos %>% select(id, nome, valor, max_qtd, imagem, nova_largura, nova_altura), auto_unbox = TRUE)
+cat(sprintf('<script>const SELOS_DATA = %s;</script>', selos_json))
+```
+
+```{=html}
+<style>
+  .simulador-box {
+    background: #f8f9fa;
+    border: 1px solid #dee2e6;
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 25px;
+  }
+  .controles-topo {
+    display: flex;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin-bottom: 15px;
+    align-items: flex-end;
+  }
+  .controles-topo select, .controles-topo input {
+    padding: 8px 12px;
+    border-radius: 5px;
+    border: 1px solid #ced4da;
+    font-size: 14px;
+    margin-top: 4px;
+  }
+  .btn-secundario {
+    background: #6c757d;
+    color: white;
+    border: none;
+    padding: 9px 14px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .btn-secundario:hover { background: #5a6268; }
+  .painel-estoque {
+    background: #ffffff;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    padding: 15px;
+    margin-bottom: 20px;
+    display: none;
+  }
+  .estoque-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding-right: 5px;
+  }
+  .estoque-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 1px solid #eee;
+    padding: 6px 10px;
+    border-radius: 5px;
+    background: #fcfcfc;
+    gap: 8px;
+  }
+  .estoque-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .estoque-input {
+    width: 55px;
+    padding: 4px;
+    text-align: center;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+  }
+  .status-bar {
+    background: #ffffff;
+    border-left: 5px solid #0d6efd;
+    padding: 15px;
+    border-radius: 5px;
+    margin-bottom: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .status-bar.completo {
+    border-left-color: #198754;
+    background: #f1f8f5;
+  }
+  .busca-container {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 10px 0 14px 0;
+    max-width: 460px;
+  }
+  .busca-input {
+    flex: 1;
+    padding: 9px 12px;
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    font-size: 14px;
+    background: #fff;
+  }
+  .busca-input:focus {
+    outline: none;
+    border-color: #0d6efd;
+    box-shadow: 0 0 0 2px rgba(13,110,253,0.15);
+  }
+  .btn-limpar-busca {
+    background: #e9ecef;
+    color: #333;
+    border: 1px solid #ced4da;
+    padding: 8px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .btn-limpar-busca:hover { background: #dee2e6; }
+  .selo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 12px;
+    margin-top: 10px;
+  }
+  .selo-card {
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    padding: 10px;
+    text-align: center;
+    cursor: pointer;
+    transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .selo-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    border-color: #0d6efd;
+  }
+  .selo-card.selecionado {
+    border: 2px solid #198754;
+    background: #f8fff9;
+  }
+  .selo-nome {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 8px 0 4px 0;
+    color: #333;
+  }
+  .selo-valor {
+    font-size: 14px;
+    color: #0d6efd;
+    font-weight: bold;
+  }
+  .selo-meta {
+    font-size: 11px;
+    color: #666;
+    margin-top: 3px;
+  }
+  .badge-qtd {
+    background: #dc3545;
+    color: white;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    margin-top: 6px;
+  }
+  .btn-limpar {
+    background: #dc3545;
+    color: white;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn-limpar:hover { background: #bb2d3b; }
+  .lista-combinacoes-finais {
+    margin-top: 20px;
+    background: #fff;
+    padding: 15px;
+    border-radius: 6px;
+    border: 1px solid #dee2e6;
+  }
+  .combo-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .combo-item:last-child { border-bottom: none; }
+</style>
+
+<div class="simulador-box">
+  <div class="controles-topo">
+    <div>
+      <label for="select-grupo"><strong>Destino / Tarifa:</strong></label><br>
+      <select id="select-grupo" onchange="resetarSelecao()">
+        <option value="7.45">Grupo III - Canadá e EUA (R$ 7,45)</option>
+        <option value="8.95">Grupo IV - Europa (R$ 8,95)</option>
+        <option value="9.55">Grupo V - Ásia, Rússia (R$ 9,55)</option>
+      </select>
+    </div>
+    <div>
+      <label for="max-selos"><strong>Máx. selos na carta:</strong></label><br>
+      <input type="number" id="max-selos" value="4" min="1" max="10" style="width: 90px;" onchange="atualizarInterface()">
+    </div>
+    <div>
+      <label for="tolerancia"><strong>Sobra máx. (R$):</strong></label><br>
+      <input type="number" id="tolerancia" value="0.00" min="0" max="5" step="0.05" style="width: 100px;" onchange="atualizarInterface()">
+    </div>
+    <div>
+      <button type="button" class="btn-secundario" onclick="toggleEstoque()">⚙️ Ajustar Qtd. Disponível por Selo</button>
+    </div>
+  </div>
+
+  <div id="painel-estoque" class="painel-estoque">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <strong>Quantidade máxima disponível de cada selo (0 = indisponível):</strong>
+      <div>
+        <button type="button" class="btn-secundario" style="padding:4px 10px; font-size:12px;" onclick="definirTodosEstoque(1)">Todos = 1</button>
+        <button type="button" class="btn-secundario" style="padding:4px 10px; font-size:12px;" onclick="definirTodosEstoque(2)">Todos = 2</button>
+        <button type="button" class="btn-secundario" style="padding:4px 10px; font-size:12px;" onclick="definirTodosEstoque(3)">Todos = 3</button>
+      </div>
+    </div>
+    <div id="estoque-grid" class="estoque-grid"></div>
+  </div>
+
+  <div id="status-bar" class="status-bar">
+    <div>
+      <div>
+        <strong>Tarifa Alvo:</strong> R$ <span id="lbl-alvo">7,45</span> | 
+        <strong>Selecionado:</strong> R$ <span id="lbl-atual">0,00</span> 
+        (<span id="lbl-qtd">0</span>/<span id="lbl-max">4</span> selos)
+      </div>
+      <div id="lbl-restante" style="font-size: 14px; margin-top: 4px; color: #555;">Faltam R$ 7,45</div>
+    </div>
+    <button type="button" class="btn-limpar" onclick="resetarSelecao()">Limpar Seleção</button>
+  </div>
+
+  <div id="area-selecionados" style="display:none; margin-bottom: 20px;">
+    <h4>Selos Escolhidos (clique para remover):</h4>
+    <div id="grid-selecionados" class="selo-grid"></div>
+  </div>
+
+  <div id="area-disponiveis">
+    <h4 id="titulo-disponiveis">Escolha o primeiro selo:</h4>
+    <div class="busca-container">
+      <input type="text" id="busca-selo" class="busca-input" placeholder="🔍 Buscar selo pelo nome..." oninput="atualizarInterface()">
+      <button type="button" class="btn-limpar-busca" onclick="limparBusca()">Limpar</button>
+    </div>
+    <div id="grid-disponiveis" class="selo-grid"></div>
+  </div>
+
+  <div id="area-combinacoes" class="lista-combinacoes-finais">
+    <h4>Combinações possíveis a partir da sua seleção (<span id="qtd-combos">0</span>):</h4>
+    <div id="lista-combos"></div>
+  </div>
+</div>
+
+<script>
+  let selecionados = [];
+
+  function formatarMoeda(v) {
+    return v.toFixed(2).replace('.', ',');
+  }
+
+  function normalizarTexto(texto) {
+    return (texto || '')
+      .toString()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function limparBusca() {
+    const input = document.getElementById('busca-selo');
+    if (input) {
+      input.value = '';
+      atualizarInterface();
+    }
+  }
+
+  function toggleEstoque() {
+    const painel = document.getElementById('painel-estoque');
+    painel.style.display = painel.style.display === 'none' || painel.style.display === '' ? 'block' : 'none';
+  }
+
+  function renderizarPainelEstoque() {
+    const grid = document.getElementById('estoque-grid');
+    grid.innerHTML = '';
+    SELOS_DATA.forEach(s => {
+      grid.innerHTML += `
+        <div class="estoque-item">
+          <div class="estoque-info">
+            <img src="${s.imagem}" width="${Math.round(s.nova_largura * 0.7)}" height="${Math.round(s.nova_altura * 0.7)}">
+            <div>
+              <div style="font-weight:600;">${s.nome}</div>
+              <div style="color:#0d6efd;">R$ ${formatarMoeda(s.valor)}</div>
+            </div>
+          </div>
+          <input type="number" class="estoque-input" min="0" max="20" value="${s.max_qtd}" 
+                 onchange="atualizarMaxQtd(${s.id}, this.value)">
+        </div>
+      `;
+    });
+  }
+
+  function atualizarMaxQtd(id, novoValor) {
+    const qtd = Math.max(0, parseInt(novoValor) || 0);
+    const selo = SELOS_DATA.find(item => item.id === id);
+    if (selo) {
+      selo.max_qtd = qtd;
+    }
+    let contador = 0;
+    selecionados = selecionados.filter(selId => {
+      if (selId === id) {
+        contador++;
+        return contador <= qtd;
+      }
+      return true;
+    });
+    atualizarInterface();
+  }
+
+  function definirTodosEstoque(valor) {
+    SELOS_DATA.forEach(s => s.max_qtd = valor);
+    renderizarPainelEstoque();
+    let contagem = {};
+    selecionados = selecionados.filter(id => {
+      contagem[id] = (contagem[id] || 0) + 1;
+      return contagem[id] <= valor;
+    });
+    atualizarInterface();
+  }
+
+  function resetarSelecao() {
+    selecionados = [];
+    const input = document.getElementById('busca-selo');
+    if (input) input.value = '';
+    atualizarInterface();
+  }
+
+  function adicionarSelo(id) {
+    selecionados.push(id);
+    const input = document.getElementById('busca-selo');
+    if (input) input.value = '';
+    atualizarInterface();
+  }
+
+  function removerSelo(indexNoArray) {
+    selecionados.splice(indexNoArray, 1);
+    atualizarInterface();
+  }
+
+  function buscarCombinacoesRestantes(minRestanteCentavos, maxRestanteCentavos, maxSelosRestantes, contagemUsada) {
+    let solucoes = [];
+    let selosOrdenados = [...SELOS_DATA].sort((a, b) => a.valor - b.valor);
+
+    function backtrack(idx, acumulado, qtdRestante, caminho) {
+      if (acumulado >= minRestanteCentavos && acumulado <= maxRestanteCentavos) {
+        solucoes.push([...caminho]);
+      }
+      if (acumulado > maxRestanteCentavos || qtdRestante <= 0 || idx >= selosOrdenados.length) {
+        return;
+      }
+
+      let selo = selosOrdenados[idx];
+      let valCentavos = Math.round(selo.valor * 100);
+      let jaUsadoNoTotal = (contagemUsada[selo.id] || 0) + caminho.filter(id => id === selo.id).length;
+
+      if (jaUsadoNoTotal < selo.max_qtd && (acumulado + valCentavos) <= maxRestanteCentavos) {
+        caminho.push(selo.id);
+        backtrack(idx, acumulado + valCentavos, qtdRestante - 1, caminho);
+        caminho.pop();
+      }
+
+      backtrack(idx + 1, acumulado, qtdRestante, caminho);
+    }
+
+    backtrack(0, 0, maxSelosRestantes, []);
+    return solucoes;
+  }
+
+  function atualizarInterface() {
+    const alvo = parseFloat(document.getElementById('select-grupo').value);
+    const maxSelos = parseInt(document.getElementById('max-selos').value) || 4;
+    const tolerancia = Math.max(0, parseFloat(document.getElementById('tolerancia').value) || 0);
+    const termoBusca = normalizarTexto(document.getElementById('busca-selo') ? document.getElementById('busca-selo').value.trim() : '');
+
+    const alvoCentavos = Math.round(alvo * 100);
+    const tolCentavos = Math.round(tolerancia * 100);
+
+    let somaCentavos = 0;
+    let contagemUsada = {};
+
+    selecionados.forEach(id => {
+      let s = SELOS_DATA.find(item => item.id === id);
+      somaCentavos += Math.round(s.valor * 100);
+      contagemUsada[id] = (contagemUsada[id] || 0) + 1;
+    });
+
+    const minRestante = alvoCentavos - somaCentavos;
+    const maxRestante = (alvoCentavos + tolCentavos) - somaCentavos;
+    const qtdAtual = selecionados.length;
+    const qtdRestante = maxSelos - qtdAtual;
+
+    document.getElementById('lbl-alvo').innerText = formatarMoeda(alvo);
+    document.getElementById('lbl-atual').innerText = formatarMoeda(somaCentavos / 100);
+    document.getElementById('lbl-qtd').innerText = qtdAtual;
+    document.getElementById('lbl-max').innerText = maxSelos;
+
+    const statusBar = document.getElementById('status-bar');
+    const lblRestante = document.getElementById('lbl-restante');
+
+    const metaAtingida = (somaCentavos >= alvoCentavos && somaCentavos <= (alvoCentavos + tolCentavos));
+
+    if (metaAtingida) {
+      statusBar.classList.add('completo');
+      const sobra = (somaCentavos - alvoCentavos) / 100;
+      lblRestante.innerHTML = sobra === 0 
+        ? '<strong style="color:#198754;">Tarifa exata atingida!</strong>'
+        : `<strong style="color:#198754;">Tarifa atingida com sobra de R$ ${formatarMoeda(sobra)}!</strong>`;
+    } else {
+      statusBar.classList.remove('completo');
+      lblRestante.innerText = `Faltam R$ ${formatarMoeda(Math.max(0, minRestante) / 100)}` + 
+        (tolCentavos > 0 ? ` (aceita sobra até R$ ${formatarMoeda(tolerancia)})` : '');
+    }
+
+    // Renderiza selos selecionados
+    const areaSel = document.getElementById('area-selecionados');
+    const gridSel = document.getElementById('grid-selecionados');
+    gridSel.innerHTML = '';
+
+    if (selecionados.length > 0) {
+      areaSel.style.display = 'block';
+      selecionados.forEach((id, idx) => {
+        let s = SELOS_DATA.find(item => item.id === id);
+        gridSel.innerHTML += `
+          <div class="selo-card selecionado" onclick="removerSelo(${idx})" title="Clique para remover">
+            <img src="${s.imagem}" width="${s.nova_largura}" height="${s.nova_altura}">
+            <div class="selo-nome">${s.nome}</div>
+            <div class="selo-valor">R$ ${formatarMoeda(s.valor)}</div>
+            <span class="badge-qtd">Remover ✕</span>
+          </div>
+        `;
+      });
+    } else {
+      areaSel.style.display = 'none';
+    }
+
+    // Calcula soluções possíveis
+    const todasSolucoes = buscarCombinacoesRestantes(minRestante, maxRestante, qtdRestante, contagemUsada);
+    const solucoesFuturas = todasSolucoes.filter(c => c.length > 0);
+
+    let idsViaveis = new Set();
+    solucoesFuturas.forEach(caminho => caminho.forEach(id => idsViaveis.add(id)));
+
+    const areaDisp = document.getElementById('area-disponiveis');
+    const gridDisp = document.getElementById('grid-disponiveis');
+    gridDisp.innerHTML = '';
+
+    if (metaAtingida && idsViaveis.size === 0) {
+      areaDisp.style.display = 'none';
+    } else {
+      areaDisp.style.display = 'block';
+      if (metaAtingida && idsViaveis.size > 0) {
+        document.getElementById('titulo-disponiveis').innerText = 
+          `Tarifa já atingida, mas você ainda pode adicionar (${idsViaveis.size} opções dentro da tolerância):`;
+      } else {
+        document.getElementById('titulo-disponiveis').innerText = 
+          idsViaveis.size > 0 
+            ? `Opções viáveis para continuar (${idsViaveis.size} tipos de selos fecham a conta):` 
+            : 'Nenhum selo restante consegue fechar o valor dentro dos critérios atuais.';
+      }
+
+      const selosFiltrados = SELOS_DATA
+        .filter(s => idsViaveis.has(s.id))
+        .filter(s => !termoBusca || normalizarTexto(s.nome).includes(termoBusca))
+        .sort((a, b) => a.valor - b.valor);
+
+      if (selosFiltrados.length === 0 && idsViaveis.size > 0) {
+        gridDisp.innerHTML = '<div style="grid-column: 1 / -1; color:#666; padding: 10px 0;">Nenhum selo viável encontrado com esse nome.</div>';
+      } else {
+        selosFiltrados.forEach(s => {
+          const usados = contagemUsada[s.id] || 0;
+          const restantesSelo = s.max_qtd - usados;
+          gridDisp.innerHTML += `
+            <div class="selo-card" onclick="adicionarSelo(${s.id})">
+              <img src="${s.imagem}" width="${s.nova_largura}" height="${s.nova_altura}">
+              <div class="selo-nome">${s.nome}</div>
+              <div class="selo-valor">R$ ${formatarMoeda(s.valor)}</div>
+              <div class="selo-meta">Disp.: ${restantesSelo} un.</div>
+            </div>
+          `;
+        });
+      }
+    }
+
+    // Lista combinações completas
+    const listaCombos = document.getElementById('lista-combos');
+    document.getElementById('qtd-combos').innerText = todasSolucoes.length;
+    listaCombos.innerHTML = '';
+
+    if (todasSolucoes.length === 0) {
+      listaCombos.innerHTML = '<div style="color:#dc3545;">Nenhuma combinação possível a partir dos selos escolhidos.</div>';
+    } else {
+      todasSolucoes.sort((a, b) => {
+        const totalA = a.reduce((acc, id) => acc + SELOS_DATA.find(x => x.id === id).valor, 0);
+        const totalB = b.reduce((acc, id) => acc + SELOS_DATA.find(x => x.id === id).valor, 0);
+        if (Math.abs(totalA - totalB) > 0.001) return totalA - totalB;
+        return a.length - b.length;
+      });
+
+      todasSolucoes.slice(0, 40).forEach(caminho => {
+        let todosIds = [...selecionados, ...caminho];
+        let contagem = {};
+        let somaCombo = 0;
+        todosIds.forEach(id => {
+          contagem[id] = (contagem[id] || 0) + 1;
+          somaCombo += SELOS_DATA.find(item => item.id == id).valor;
+        });
+
+        let desc = Object.entries(contagem).map(([id, qtd]) => {
+          let s = SELOS_DATA.find(item => item.id == id);
+          return `${qtd}x ${s.nome}`;
+        }).join(' + ');
+
+        let sobraCombo = somaCombo - alvo;
+        let tagTotal = sobraCombo > 0.001 
+          ? `<strong>R$ ${formatarMoeda(somaCombo)}</strong> <span style="color:#d97706;">(+R$ ${formatarMoeda(sobraCombo)})</span>`
+          : `<strong>R$ ${formatarMoeda(somaCombo)}</strong>`;
+
+        let imgs = todosIds.map(id => {
+          let s = SELOS_DATA.find(item => item.id == id);
+          return `<img src="${s.imagem}" width="${s.nova_largura}" height="${s.nova_altura}" style="margin-right:3px;">`;
+        }).join('');
+
+        listaCombos.innerHTML += `
+          <div class="combo-item">
+            <div style="font-size: 13px; max-width: 65%;">${desc} — ${tagTotal}</div>
+            <div>${imgs}</div>
+          </div>
+        `;
+      });
+
+      if (todasSolucoes.length > 40) {
+        listaCombos.innerHTML += `<div style="font-size:12px; color:#666; margin-top:8px;">Mostrando as 40 melhores combinações de ${todasSolucoes.length} encontradas.</div>`;
+      }
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    renderizarPainelEstoque();
+    atualizarInterface();
+  });
+</script>
+```
