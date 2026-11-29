@@ -448,13 +448,26 @@ cat(sprintf('<script>const SELOS_DATA = %s;</script>', selos_json))
 
   function buscarCombinacoesRestantes(minRestanteCentavos, maxRestanteCentavos, maxSelosRestantes, contagemUsada) {
     let solucoes = [];
-    let selosOrdenados = [...SELOS_DATA].sort((a, b) => a.valor - b.valor);
+    let vistas = new Set();
+    let selosOrdenados = [...SELOS_DATA]
+      .filter(s => !isNaN(s.valor) && s.valor > 0)
+      .sort((a, b) => a.valor - b.valor);
 
-    function backtrack(idx, acumulado, qtdRestante, caminho) {
-      if (acumulado >= minRestanteCentavos && acumulado <= maxRestanteCentavos) {
+    function registrarSolucao(caminho) {
+      let chave = [...caminho].sort((a, b) => a - b).join(',');
+      if (!vistas.has(chave)) {
+        vistas.add(chave);
         solucoes.push([...caminho]);
       }
-      if (acumulado > maxRestanteCentavos || qtdRestante <= 0 || idx >= selosOrdenados.length) {
+    }
+
+    // Se a seleção atual já está dentro do intervalo alvo (exato ou dentro da tolerância)
+    if (0 >= minRestanteCentavos && 0 <= maxRestanteCentavos) {
+      registrarSolucao([]);
+    }
+
+    function backtrack(idx, acumulado, qtdRestante, caminho) {
+      if (qtdRestante <= 0 || idx >= selosOrdenados.length) {
         return;
       }
 
@@ -462,12 +475,23 @@ cat(sprintf('<script>const SELOS_DATA = %s;</script>', selos_json))
       let valCentavos = Math.round(selo.valor * 100);
       let jaUsadoNoTotal = (contagemUsada[selo.id] || 0) + caminho.filter(id => id === selo.id).length;
 
+      // Opção 1: incluir o selo atual se ainda respeita max_qtd e não estoura o valor máximo
       if (jaUsadoNoTotal < selo.max_qtd && (acumulado + valCentavos) <= maxRestanteCentavos) {
+        let novoAcumulado = acumulado + valCentavos;
         caminho.push(selo.id);
-        backtrack(idx, acumulado + valCentavos, qtdRestante - 1, caminho);
+
+        if (novoAcumulado >= minRestanteCentavos && novoAcumulado <= maxRestanteCentavos) {
+          registrarSolucao(caminho);
+        }
+
+        // Só continua adicionando selos se ainda houver margem de valor e quantidade
+        if (qtdRestante - 1 > 0 && novoAcumulado < maxRestanteCentavos) {
+          backtrack(idx, novoAcumulado, qtdRestante - 1, caminho);
+        }
         caminho.pop();
       }
 
+      // Opção 2: pular para o próximo selo
       backtrack(idx + 1, acumulado, qtdRestante, caminho);
     }
 
@@ -542,7 +566,7 @@ cat(sprintf('<script>const SELOS_DATA = %s;</script>', selos_json))
       areaSel.style.display = 'none';
     }
 
-    // Calcula soluções possíveis
+    // Calcula soluções possíveis sem duplicatas
     const todasSolucoes = buscarCombinacoesRestantes(minRestante, maxRestante, qtdRestante, contagemUsada);
     const solucoesFuturas = todasSolucoes.filter(c => c.length > 0);
 
